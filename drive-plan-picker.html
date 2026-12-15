@@ -28,7 +28,7 @@
 const ROOT='1wjn8VuV6RqpIfCehwyu3H4pTTVaK_1fD',FOLDER='application/vnd.google-apps.folder',KEY_STORE='defectTracker.driveReadKey',el=id=>document.getElementById(id);
 let apiKey='',trail=[{id:ROOT,name:'平面圖資料夾'}],cache=new Map(),request=0,timer;
 try{apiKey=localStorage.getItem(KEY_STORE)||''}catch{}
-function status(message){el('status').textContent=message}
+function setStatus(message){el('status').textContent=message}
 function isPlan(f){return f.mimeType==='application/pdf'||String(f.mimeType||'').startsWith('image/')}
 async function listFolder(id){
  if(cache.has(id))return cache.get(id);
@@ -55,11 +55,11 @@ async function searchTree(start,keyword,serial){
 }
 function breadcrumbs(){const box=el('crumbs');box.replaceChildren();trail.forEach((f,i)=>{if(i)box.append(' / ');const b=document.createElement('button');b.textContent=f.name;b.onclick=()=>{trail=trail.slice(0,i+1);el('query').value='';refresh()};box.append(b)})}
 async function downloadFile(f,button){
- button.disabled=true;status('正在下載 '+f.name+'…');
+ button.disabled=true;setStatus('正在下載 '+f.name+'…');
  try{const params=new URLSearchParams({alt:'media',key:apiKey}),headers={};if(f.resourceKey)headers['X-Goog-Drive-Resource-Keys']=f.id+'/'+f.resourceKey;
  const res=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(f.id)+'?'+params,{headers});if(!res.ok)throw Error('Google Drive 回應 '+res.status);
- const url=URL.createObjectURL(await res.blob()),a=document.createElement('a');a.href=url;a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);status('已開始下載 '+f.name);
- }catch(e){status('下載失敗。請確認檔案權限，或在 Google Drive 開啟。')}finally{button.disabled=false}
+ const url=URL.createObjectURL(await res.blob()),a=document.createElement('a');a.href=url;a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);setStatus('已開始下載 '+f.name);
+ }catch(e){setStatus('下載失敗。請確認檔案權限，或在 Google Drive 開啟。')}finally{button.disabled=false}
 }
 function showFiles(files,searching){
  const box=el('files');box.replaceChildren();files.sort((a,b)=>(b.mimeType===FOLDER)-(a.mimeType===FOLDER)||a.name.localeCompare(b.name,undefined,{numeric:true}));
@@ -75,15 +75,15 @@ function showFiles(files,searching){
 }
 async function refresh(){
  const serial=++request,keyword=el('query').value.trim().toLocaleLowerCase();breadcrumbs();el('files').replaceChildren();el('fallback').hidden=!!apiKey;
- if(!apiKey){status('請先在「Drive 清單設定」輸入金鑰以啟用搜尋。');el('settings').open=true;return}
- status(keyword?'搜尋資料夾與子資料夾中…':'讀取圖面清單中…');
+ if(!apiKey){setStatus('請先在「Drive 清單設定」輸入金鑰以啟用搜尋。');el('settings').open=true;return}
+ setStatus(keyword?'搜尋資料夾與子資料夾中…':'讀取圖面清單中…');
  try{const current=trail[trail.length-1];const files=keyword?await searchTree(current,keyword,serial):(await listFolder(current.id)).filter(f=>f.mimeType===FOLDER||isPlan(f));
- if(serial!==request)return;showFiles(files,!!keyword);status((keyword?'符合的圖面 ':'資料夾及圖面 ')+files.length+' 筆');
- }catch(e){if(serial!==request)return;status('讀取失敗。請確認金鑰已啟用 Drive API、網站限制及資料夾共用權限。');el('settings').open=true;el('fallback').hidden=false}
+ if(serial!==request)return;showFiles(files,!!keyword);setStatus((keyword?'符合的圖面 ':'資料夾及圖面 ')+files.length+' 筆');
+ }catch(e){if(serial!==request)return;setStatus('讀取失敗。請確認金鑰已啟用 Drive API、網站限制及資料夾共用權限。');el('settings').open=true;el('fallback').hidden=false}
 }
 el('query').addEventListener('input',()=>{clearTimeout(timer);++request;timer=setTimeout(refresh,300)});
 el('clear').onclick=()=>{el('query').value='';refresh();el('query').focus()};
-el('saveKey').onclick=()=>{apiKey=el('apiKey').value.trim();if(!apiKey){status('請輸入 API 金鑰');return}try{localStorage.setItem(KEY_STORE,apiKey)}catch{}el('apiKey').value='';cache.clear();trail=[{id:ROOT,name:'平面圖資料夾'}];refresh()};
+el('saveKey').onclick=()=>{apiKey=el('apiKey').value.trim();if(!apiKey){setStatus('請輸入 API 金鑰');return}try{localStorage.setItem(KEY_STORE,apiKey)}catch{}el('apiKey').value='';cache.clear();trail=[{id:ROOT,name:'平面圖資料夾'}];refresh()};
 el('removeKey').onclick=()=>{apiKey='';try{localStorage.removeItem(KEY_STORE)}catch{}cache.clear();trail=[{id:ROOT,name:'平面圖資料夾'}];refresh()};
 refresh();
 </script>
