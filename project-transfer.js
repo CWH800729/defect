@@ -20,7 +20,7 @@ function create(options){
  </style>
  <dialog id="ptImportDialog"><h3>匯入專案</h3><p>選擇專案來源，匯入前會確認是否取代目前專案。</p><div class="ptActions"><button id="ptImportNas" class="ptPrimary">由 NAS 匯入</button><button id="ptImportDevice">從手機／PC 載入</button><button data-close="ptImportDialog">取消</button></div></dialog>
  <dialog id="ptExportDialog"><h3>匯出專案</h3><p>將完整專案存入 NAS，或下載 ZIP 備份。</p><div class="ptActions"><button id="ptExportNas" class="ptPrimary">直接傳入 NAS</button><button id="ptExportZip">下載 ZIP</button><button data-close="ptExportDialog">取消</button></div></dialog>
- <dialog id="ptNameDialog"><form id="ptNameForm"><h3 id="ptNameTitle">專案名稱</h3><label for="ptName">檔名（可不含 .zip）</label><input id="ptName" type="text" maxlength="176" autocomplete="off" required><p id="ptNameError" role="alert"></p><div class="ptActions"><button type="submit" class="ptPrimary">確定</button><button type="button" id="ptNameCancel">取消</button></div></form></dialog>
+ <dialog id="ptNameDialog"><form id="ptNameForm"><h3 id="ptNameTitle">專案名稱</h3><label for="ptName">檔名（可不含 .zip）</label><input id="ptName" type="text" maxlength="176" autocomplete="off" required><p id="ptSourceInfo" style="font-size:13px;overflow-wrap:anywhere"></p><p id="ptNameError" role="alert"></p><div class="ptActions"><button type="submit" class="ptPrimary">確定</button><button type="button" id="ptNameCancel">取消</button></div></form></dialog>
  <dialog id="ptNasDialog"><h3>選擇 NAS 專案 ZIP</h3><p>讀取共用專案資料夾，各網站只能載入相容格式。</p><input type="text" id="ptSearch" placeholder="搜尋檔名" aria-label="搜尋 NAS 檔名"><label><input type="checkbox" id="ptCompatible" checked>只顯示本站專案</label><div class="ptActions"><button id="ptRefresh">重新整理</button><button data-close="ptNasDialog">關閉</button></div><p id="ptListStatus" role="status"></p><div id="ptFiles"></div></dialog>
  <input type="file" id="ptDeviceFile" hidden>
  `;
@@ -30,7 +30,7 @@ function create(options){
  progress.innerHTML='<span id="ptProgressText"></span><progress id="ptProgressBar" max="100" value="0"></progress>';
  const header=document.querySelector('header');if(header)header.after(progress);else root.before(progress);
  const controls=(options.controls||[]).map(id=>$(id)).filter(Boolean);
- let busy=false,percent=0,files=[],nameResolve=null;
+ let busy=false,percent=0,files=[],nameResolve=null,nameBlocked=new Set();
  function report(value,message){
   percent=Math.max(percent,Math.min(100,Math.max(0,Number(value)||0)));
   const rounded=Math.floor(percent),filled=Math.floor(rounded/10);
@@ -44,9 +44,9 @@ function create(options){
   try{return await fn()}catch(error){report(percent,'未完成：'+(error.message||'作業失敗'));return false}
   finally{busy=false;controls.forEach(b=>b.disabled=false)}
  }
- function request(method,url,{body=null,type='json',headers={},onProgress=()=>{},uploadProgress=false}={}){
+ function request(method,url,{body=null,type='json',headers={},onProgress=()=>{},uploadProgress=false,timeout=300000}={}){
   return new Promise((resolve,reject)=>{
-   const xhr=new XMLHttpRequest();xhr.open(method,url);xhr.responseType=type;xhr.timeout=300000;
+   const xhr=new XMLHttpRequest();xhr.open(method,url);xhr.responseType=type;xhr.timeout=timeout;
    xhr.setRequestHeader('ngrok-skip-browser-warning','true');xhr.setRequestHeader('X-Project-App',options.app);
    for(const [key,value] of Object.entries(headers))xhr.setRequestHeader(key,value);
    const source=uploadProgress?xhr.upload:xhr;
@@ -57,7 +57,8 @@ function create(options){
      if(type==='arraybuffer'){try{data=JSON.parse(new TextDecoder().decode(data))}catch{data=null}}
      resolve({status:xhr.status,data});return;
     }
-    resolve({status:xhr.status,data});
+    const header=name=>xhr.getResponseHeader?.(name)||'';
+    resolve({status:xhr.status,data,version:header('X-Project-Version'),modified:header('X-Project-Modified'),timestamp:header('X-Project-Timestamp')});
    };
    xhr.onerror=()=>reject(Error('連線中斷。請確認外網與 NAS 服務，並保留目前資料。'));
    xhr.ontimeout=()=>reject(Error('連線逾時。請確認 NAS 是否已有檔案後再試。'));
@@ -72,11 +73,13 @@ function create(options){
    reader.onerror=()=>reject(Error('無法讀取裝置檔案'));reader.readAsArrayBuffer(file);
   });
  }
- function askName(delivery){
+ function askName(delivery,{warning='',blocked=new Set()}={}){
   return new Promise(resolve=>{
    nameResolve=resolve;$('ptNameTitle').textContent=delivery==='nas'?'設定傳入 NAS 的檔名':'下載 ZIP 檔名';
-   $('ptName').value=delivery==='nas'?'':options.defaultName().replace(/\.zip$/i,'');
-   $('ptNameError').textContent='';$('ptNameDialog').showModal();$('ptName').focus();
+   nameBlocked=blocked;let suggested=options.defaultName().replace(/\.zip$/i,'');if(blocked.has((suggested+'.zip').toLowerCase()))suggested+='-另存'+fileTimestamp();
+   $('ptName').value=suggested;
+   const source=options.getSource?.();$('ptSourceInfo').textContent=source?'來源：'+source.name+'｜匯入版本時間：'+(source.timestamp||source.remote?.timestamp||(source.modified?new Date(source.modified).toLocaleString('zh-TW'):'')):'新專案';
+   $('ptNameError').textContent=warning;$('ptNameDialog').showModal();$('ptName').focus();
   });
  }
  function cancelName(){if(nameResolve){const resolve=nameResolve;nameResolve=null;resolve(null)}$('ptNameDialog').close()}
@@ -87,44 +90,43 @@ function create(options){
    $('ptNameError').textContent='請輸入有效檔名，不可包含路徑或特殊符號。';return;
   }
   if(name.length>172){$('ptNameError').textContent='檔名太長，請縮短。';return}
+  if(nameBlocked.has((name+'.zip').toLowerCase())){$('ptNameError').textContent='來源檔案已變更或無法確認版本，請使用不同檔名另存';return}
   const resolve=nameResolve;nameResolve=null;$('ptNameDialog').close();resolve(name+'.zip');
  };
- async function upload(blob,name){
-  let overwrite=false;
-  for(;;){
-   const headers={'Content-Type':'application/zip','X-Defect-Export':'1','X-Defect-Filename':encodeURIComponent(name)};
-   if(overwrite)headers['X-Defect-Overwrite']='1';
-   const response=await request('POST',API,{body:blob,headers,uploadProgress:true,onProgress:p=>report(60+p*.35,'上傳 '+name)});
-   report(95,'正在等待 NAS 寫入完成…');
-   if(response.status===409&&!overwrite){
-    if(response.data?.incompatible)throw Error(response.data.message);
-    if(!confirm('NAS 已有同名檔案，是否覆蓋？')){report(95,'已取消覆蓋，NAS 原檔案保持不變');return false}
-    overwrite=true;continue;
-   }
-   if(response.status!==200||response.data?.ok!==true)throw Error(response.data?.message||'NAS 上傳失敗');
-   return true;
-  }
- }
+ function fileTimestamp(){const d=new Date();return d.getFullYear()+[d.getMonth()+1,d.getDate(),d.getHours(),d.getMinutes(),d.getSeconds()].map(n=>String(n).padStart(2,'0')).join('')}
+ function remoteSource(){const source=options.getSource?.();const remote=source?.kind==='nas'?source:source?.remote;return remote&&remote.app===options.app&&typeof remote.name==='string'&&typeof remote.version==='string'&&remote.version?remote:null}
+ async function statFile(name){const result=await request('GET',API+'?action=stat&app='+options.app+'&name='+encodeURIComponent(name),{timeout:10000});if(result.data?.versioning!==1)throw Error('NAS 尚未支援版本檢查，請下載 ZIP 備份');if(result.status===404)return null;if(result.status!==200||!result.data?.version)throw Error(result.data?.message||'無法確認 NAS 檔案版本');return result.data}
+ async function upload(blob,name,expected,overwrite){const headers={'Content-Type':'application/zip','X-Defect-Export':'1','X-Defect-Filename':encodeURIComponent(name),'X-Project-Expected-Version':expected};if(overwrite)headers['X-Defect-Overwrite']='1';const response=await request('POST',API,{body:blob,headers,uploadProgress:true,onProgress:p=>report(60+p*.35,'上傳 '+name)});report(95,'正在等待 NAS 寫入完成…');if([409,412,428].includes(response.status))return {conflict:true,message:response.data?.message||'檔案已被其他人更新，請另存新檔'};if(response.status!==200||response.data?.ok!==true)throw Error(response.data?.message||'NAS 上傳失敗');return response.data}
  async function exportFile(delivery,context){
   if(busy)return;
-  const name=await askName(delivery);if(!name)return;
   return job(async()=>{
-   report(0,'正在整理完整專案…');
-   const cap=delivery==='nas'?60:99;
-   const blob=await options.buildZip((p,message)=>report(p*cap/100,message||'正在產生 ZIP'),context);
-   if(!(blob instanceof Blob))throw Error('ZIP 產生失敗');
-   if(delivery==='nas'){
+   const remote=remoteSource(),blocked=new Set();let warning='',unchanged=false;
+   if(remote){report(0,'檢查匯入時的 NAS 檔案版本…');try{const current=await statFile(remote.name);unchanged=!!current&&current.version===remote.version;if(!unchanged){warning='匯入來源已被其他人更新或移除，請另存新檔，避免覆蓋他人的修改。';if(delivery==='nas')blocked.add(remote.name.toLowerCase())}}catch(error){warning='無法確認匯入來源版本，僅可另存新檔或下載 ZIP 備份。';if(delivery==='nas')blocked.add(remote.name.toLowerCase())}}
+   let name=await askName(delivery,{warning,blocked});if(!name)return false;let blob=null;
+   for(;;){
+    let expected='missing',overwrite=false;
+    if(delivery==='nas'){
+     const target=await statFile(name);
+     if(target){
+      if(remote&&unchanged&&name.toLowerCase()===remote.name.toLowerCase()&&target.version===remote.version){if(!confirm('NAS 同名檔案與匯入時版本相同，是否覆蓋？')){report(percent,'已取消覆蓋，NAS 原檔案保持不變');return false}expected=remote.version;overwrite=true}
+      else{blocked.add(name.toLowerCase());name=await askName(delivery,{blocked,warning:'此檔案已被更新、屬於其他專案，或沒有可核對的匯入版本。請另存不同檔名。'});if(!name)return false;continue}
+     }
+    }
+    if(!blob){report(0,'正在整理完整專案…');const cap=delivery==='nas'?60:99;blob=await options.buildZip((p,message)=>report(p*cap/100,message||'正在產生 ZIP'),context);if(!(blob instanceof Blob))throw Error('ZIP 產生失敗')}
+    if(delivery!=='nas'){options.download(blob,name);report(100,'ZIP 已產生並交付瀏覽器下載　'+name);return true}
     if(blob.size>LIMIT)throw Error('ZIP 超過 512 MB，請改用下載 ZIP');
-    if(!await upload(blob,name))return false;
-    report(100,'已傳入 NAS　'+name);
-   }else{options.download(blob,name);report(100,'ZIP 已產生並交付瀏覽器下載　'+name)}
-   return true;
+    const saved=await upload(blob,name,expected,overwrite);
+    if(saved.conflict){blocked.add(name.toLowerCase());name=await askName(delivery,{blocked,warning:saved.message+'。請另存不同檔名。'});if(!name)return false;continue}
+    if(saved.version){try{await options.setSource?.({kind:'nas',app:options.app,name,version:saved.version,modified:Number(saved.modified),timestamp:saved.timestamp,importedAt:new Date().toISOString()})}catch{report(100,'已傳入 NAS，但本機版本記錄儲存失敗；下次請重新匯入　'+name);return true}}
+    report(100,'已傳入 NAS　'+name+(saved.version?'':'（未取得版本，下次請重新匯入）'));return true;
+   }
   });
  }
- async function applyFile(file,buffer,base){
+ async function applyFile(file,buffer,base,source=null){
   report(base,'正在檢查及還原專案…');
   const result=await options.importProject(file,(p,message)=>report(base+(99-base)*p/100,message||'正在還原專案'),buffer);
   if(result===false){report(percent,'已取消匯入，目前專案保持不變');return false}
+  const prior=remoteSource();await options.setSource?.(source||{kind:'device',app:options.app,name:file.name,modified:file.lastModified,importedAt:new Date().toISOString(),remote:prior});
   report(100,'已匯入專案　'+file.name);return true;
  }
  async function importFile(file){
@@ -166,7 +168,8 @@ function create(options){
    const url=API+'?action=download&app='+options.app+'&name='+encodeURIComponent(file.name);
    const response=await request('GET',url,{type:'arraybuffer',onProgress:p=>report(p*.45,'從 NAS 讀取 '+file.name)});
    if(response.status!==200)throw Error(response.data?.message||'NAS 專案讀取失敗');
-   return applyFile(new File([response.data],file.name,{type:'application/zip'}),response.data,45);
+   const source={kind:'nas',app:options.app,name:file.name,version:response.version||'',modified:Number(response.modified),timestamp:response.timestamp||'',importedAt:new Date().toISOString()};
+   return applyFile(new File([response.data],file.name,{type:'application/zip',lastModified:Number(response.modified)*1000||Date.now()}),response.data,45,source);
   });
  }
  function chooseImport(){if(!busy)$('ptImportDialog').showModal()}
@@ -180,7 +183,9 @@ function create(options){
  $('ptRefresh').onclick=refreshFiles;
  $('ptSearch').oninput=renderFiles;$('ptCompatible').onchange=renderFiles;
  root.querySelectorAll('[data-close]').forEach(button=>button.onclick=()=>$(button.dataset.close).close());
- return {chooseImport,chooseExport,importFile,exportFile,report,refreshFiles};
+ return {chooseImport,chooseExport,importFile,exportFile,report,refreshFiles,importNas,getSource:()=>options.getSource?.()||null,isBusy:()=>busy};
 }
 global.ProjectTransfer={create};
 })(window);
+
+
