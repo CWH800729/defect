@@ -21,7 +21,7 @@ function create(options){
  <dialog id="ptImportDialog"><h3>匯入專案</h3><p>選擇專案來源，匯入前會確認是否取代目前專案。</p><div class="ptActions"><button id="ptImportNas" class="ptPrimary">由 NAS 匯入</button><button id="ptImportDevice">從手機／PC 載入</button><button data-close="ptImportDialog">取消</button></div></dialog>
  <dialog id="ptExportDialog"><h3>匯出專案</h3><p>將完整專案存入 NAS，或下載 ZIP 備份。</p><div class="ptActions"><button id="ptExportNas" class="ptPrimary">直接傳入 NAS</button><button id="ptExportZip">下載 ZIP</button><button data-close="ptExportDialog">取消</button></div></dialog>
  <dialog id="ptNameDialog"><form id="ptNameForm"><h3 id="ptNameTitle">專案名稱</h3><label for="ptName">檔名（可不含 .zip）</label><input id="ptName" type="text" maxlength="176" autocomplete="off" required><p id="ptSourceInfo" style="font-size:13px;overflow-wrap:anywhere"></p><p id="ptNameError" role="alert"></p><div class="ptActions"><button type="submit" class="ptPrimary">確定</button><button type="button" id="ptNameCancel">取消</button></div></form></dialog>
- <dialog id="ptNasDialog"><h3>選擇 NAS 專案 ZIP</h3><p>讀取共用專案資料夾，各網站只能載入相容格式。</p><input type="text" id="ptSearch" placeholder="搜尋檔名" aria-label="搜尋 NAS 檔名"><div class="ptActions"><button id="ptRefresh">重新整理</button><button data-close="ptNasDialog">關閉</button></div><p id="ptListStatus" role="status"></p><div id="ptFiles"></div></dialog>
+ <dialog id="ptNasDialog"><h3>選擇 NAS 專案 ZIP</h3><p>讀取共用專案資料夾，各網站只能載入相容格式。</p><input type="text" id="ptSearch" placeholder="搜尋檔名" aria-label="搜尋 NAS 檔名"><label><input type="checkbox" id="ptCompatible" checked>只顯示本站專案</label><div class="ptActions"><button id="ptRefresh">重新整理</button><button data-close="ptNasDialog">關閉</button></div><p id="ptListStatus" role="status"></p><div id="ptFiles"></div></dialog>
  <input type="file" id="ptDeviceFile" hidden>
  `;
  document.body.append(root);
@@ -154,7 +154,7 @@ function create(options){
       else{blocked.add(name.toLowerCase());name=await askName(delivery,{blocked,warning:'此檔案已被更新、屬於其他專案，或沒有可核對的匯入版本。請另存不同檔名。'});if(!name)return false;continue}
      }
     }
-    if(!blob){report(0,'正在整理完整專案…');const cap=delivery==='nas'?60:99;blob=await options.buildZip((p,message)=>report(p*cap/100,message||'正在產生 ZIP'),context,{delivery:delivery==='nas'&&remote&&await supportsPhotoReuse()?'nas':'zip',name,expected,overwrite,source:remote});if(!(blob instanceof Blob))throw Error('ZIP 產生失敗')}
+    if(!blob){report(0,'正在整理完整專案…');const cap=delivery==='nas'?60:99;blob=await options.buildZip((p,message)=>report(p*cap/100,message||'正在產生 ZIP'),context);if(!(blob instanceof Blob))throw Error('ZIP 產生失敗')}
     if(delivery!=='nas'){options.download(blob,name);report(100,'ZIP 已產生並交付瀏覽器下載　'+name);return true}
     if(blob.size>LIMIT)throw Error('ZIP 超過 512 MB，請改用下載 ZIP');
     const saved=await upload(blob,name,expected,overwrite);
@@ -163,12 +163,6 @@ function create(options){
     report(100,'已傳入 NAS　'+name+(saved.version?'':'（未取得版本，下次請重新匯入）'));return true;
    }
   });
- }
- async function supportsPhotoReuse(){
-  try{
-   const result=await request('GET',API+'?action=capabilities&app=defect',{timeout:5000});
-   return result.status===200&&result.data?.defectPhotoReuse===1;
-  }catch{return false}
  }
  async function applyFile(file,buffer,base,source=null){
   report(base,'正在檢查及還原專案…');
@@ -188,8 +182,8 @@ function create(options){
  }
  function renderFiles(){
   const box=$('ptFiles');box.replaceChildren();
-  const term=$('ptSearch').value.trim().toLowerCase();
-  const shown=files.filter(f=>f.app===options.app&&f.name.toLowerCase().includes(term));
+  const term=$('ptSearch').value.trim().toLowerCase(),compatible=$('ptCompatible').checked;
+  const shown=files.filter(f=>(!compatible||f.app===options.app)&&f.name.toLowerCase().includes(term));
   for(const file of shown){
    const button=document.createElement('button');button.type='button';button.dataset.filename=file.name;
    button.disabled=file.app!==options.app;
@@ -212,27 +206,15 @@ function create(options){
   if(outcome===false)$('ptListStatus').textContent=$('ptProgressText').textContent;
  }
  async function importNas(file){
-  if(!file||file.app!==options.app)return Promise.reject(Error('這份 ZIP 不屬於缺失追蹤專案，已停止匯入'));
   return job(async()=>{
-   if(options.importCore){
-    report(0,'先載入平面圖與點位，照片按需下載…');
-    const url=API+'?action=core&app='+options.app+'&name='+encodeURIComponent(file.name)+(file.version?'&version='+encodeURIComponent(file.version):'');let response;
-    for(let retry=0;retry<60;retry++){response=await request('GET',url,{onProgress:p=>report(p*.6,'讀取平面圖與點位')});if(response.status!==503||!response.data?.retryable)break;report(1,'NAS 正在自動整理照片索引，無需人工操作…');await new Promise(resolve=>setTimeout(resolve,1500))}
-    if(response.status===200&&response.data?.assetProtocol===1){const data=response.data;if(data.name!==file.name||(file.version&&data.version!==file.version))throw Error('專案或版本不符，請重新整理清單');const source={kind:'nas',app:options.app,name:file.name,version:data.version,size:data.size,modified:data.modified,timestamp:data.timestamp,importedAt:new Date().toISOString()};const result=await options.importCore(data.project,source,(p,msg)=>report(60+p*.39,msg));if(result===false){report(percent,'已取消匯入，目前專案保持不變');return false}await options.setSource?.(source);clearSourceNotice();report(100,'平面圖與點位已載入，照片按需下載；完整離線下載可補齊全部照片');return true}
-    const unsupported=options.app==='defect'&&/僅供電[銲焊]專案/.test(String(response.data?.message||''));
-    if(!unsupported&&!(response.status===400&&response.data?.message==='操作不正確'))throw Error(response.data?.message||'專案資料讀取失敗；請保留目前資料');
-    report(0,'NAS 尚未提供分段讀取，改用完整 ZIP 匯入…');
-   }
    report(0,'正在從 NAS 下載 '+file.name);
    const url=API+'?action=download&app='+options.app+'&name='+encodeURIComponent(file.name);
    const response=await request('GET',url,{type:'arraybuffer',onProgress:p=>report(p*.45,'從 NAS 讀取 '+file.name)});
    if(response.status!==200)throw Error(response.data?.message||'NAS 專案讀取失敗');
-   if(file.version&&file.version!==response.version)throw Error('專案版本已變更或無法核對，請重新整理清單');
    const source={kind:'nas',app:options.app,name:file.name,version:response.version||'',size:response.data.byteLength,modified:Number(response.modified),timestamp:response.timestamp||'',importedAt:new Date().toISOString()};
    return applyFile(new File([response.data],file.name,{type:'application/zip',lastModified:Number(response.modified)*1000||Date.now()}),response.data,45,source);
   });
  }
-
  function chooseImport(){if(!busy)$('ptImportDialog').showModal()}
  function chooseExport(){if(!busy)$('ptExportDialog').showModal()}
  $('ptImportNas').onclick=()=>{$('ptImportDialog').close();$('ptNasDialog').showModal();refreshFiles()};
@@ -240,10 +222,9 @@ function create(options){
  $('ptDeviceFile').accept=options.accept||'.zip';
  $('ptDeviceFile').onchange=e=>{const file=e.target.files[0];e.target.value='';importFile(file)};
  $('ptExportNas').onclick=()=>{$('ptExportDialog').close();exportFile('nas')};
- if(options.importCore){$('ptExportZip').textContent='完整離線下載 ZIP';$('ptExportDialog').querySelector('p').textContent='完整專案會自動補齊全部照片後，再存入 NAS 或下載 ZIP。';$('ptNasDialog').querySelector('p').textContent='先讀取平面圖與點位，照片按需下載。既有 ZIP 由服務自動整理，無需解壓。'}
  $('ptExportZip').onclick=()=>{$('ptExportDialog').close();exportFile('zip')};
  $('ptRefresh').onclick=refreshFiles;
- $('ptSearch').oninput=renderFiles;
+ $('ptSearch').oninput=renderFiles;$('ptCompatible').onchange=renderFiles;
  root.querySelectorAll('[data-close]').forEach(button=>button.onclick=()=>$(button.dataset.close).close());
  return {chooseImport,chooseExport,importFile,exportFile,report,refreshFiles,importNas,checkLoadedSource,getSource:()=>options.getSource?.()||null,isBusy:()=>busy};
 }
