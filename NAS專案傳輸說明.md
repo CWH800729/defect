@@ -20,6 +20,6 @@
 
 ## NAS 服務更新
 
-網站程式已更新。NAS 端需更新 `defect_relay.py` 與新增 `defect_project_assets.py`，保留既有 `welding_project_assets.py`、版本核對模組及設定，並重新啟動 gateway。服務套件與安裝指引見 [NAS 缺失網站分段照片部署說明](https://github.com/CWH800729/defect/blob/main/NAS%E7%BC%BA%E5%A4%B1%E7%B6%B2%E7%AB%99%E5%88%86%E6%AE%B5%E7%85%A7%E7%89%87%E9%83%A8%E7%BD%B2%E8%AA%AA%E6%98%8E.md)。
+網站程式已更新。NAS gateway 程式與設定不需修改；NAS 端只更新既有 API 使用的 `defect_relay.py` 並新增 `defect_project_assets.py`，保留既有電銲模組及設定。安裝後重新啟動原服務程序載入模組。套件與安裝指引見 [NAS 缺失網站分段照片部署說明](https://github.com/CWH800729/defect/blob/main/NAS%E7%BC%BA%E5%A4%B1%E7%B6%B2%E7%AB%99%E5%88%86%E6%AE%B5%E7%85%A7%E7%89%87%E9%83%A8%E7%BD%B2%E8%AA%AA%E6%98%8E.md)。
 
 NAS 帳密仍只存在本機服務設定，不會寫進網站程式或瀏覽器。
