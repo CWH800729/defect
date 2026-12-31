@@ -154,7 +154,7 @@ function create(options){
       else{blocked.add(name.toLowerCase());name=await askName(delivery,{blocked,warning:'此檔案已被更新、屬於其他專案，或沒有可核對的匯入版本。請另存不同檔名。'});if(!name)return false;continue}
      }
     }
-    if(!blob){report(0,'正在整理完整專案…');const cap=delivery==='nas'?60:99;blob=await options.buildZip((p,message)=>report(p*cap/100,message||'正在產生 ZIP'),context);if(!(blob instanceof Blob))throw Error('ZIP 產生失敗')}
+    if(!blob){report(0,'正在整理完整專案…');const cap=delivery==='nas'?60:99;blob=await options.buildZip((p,message)=>report(p*cap/100,message||'正在產生 ZIP'),context,{delivery,name,expected,overwrite,source:remote});if(!(blob instanceof Blob))throw Error('ZIP 產生失敗')}
     if(delivery!=='nas'){options.download(blob,name);report(100,'ZIP 已產生並交付瀏覽器下載　'+name);return true}
     if(blob.size>LIMIT)throw Error('ZIP 超過 512 MB，請改用下載 ZIP');
     const saved=await upload(blob,name,expected,overwrite);
