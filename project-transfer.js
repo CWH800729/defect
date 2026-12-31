@@ -21,7 +21,7 @@ function create(options){
  <dialog id="ptImportDialog"><h3>匯入專案</h3><p>選擇專案來源，匯入前會確認是否取代目前專案。</p><div class="ptActions"><button id="ptImportNas" class="ptPrimary">由 NAS 匯入</button><button id="ptImportDevice">從手機／PC 載入</button><button data-close="ptImportDialog">取消</button></div></dialog>
  <dialog id="ptExportDialog"><h3>匯出專案</h3><p>將完整專案存入 NAS，或下載 ZIP 備份。</p><div class="ptActions"><button id="ptExportNas" class="ptPrimary">直接傳入 NAS</button><button id="ptExportZip">下載 ZIP</button><button data-close="ptExportDialog">取消</button></div></dialog>
  <dialog id="ptNameDialog"><form id="ptNameForm"><h3 id="ptNameTitle">專案名稱</h3><label for="ptName">檔名（可不含 .zip）</label><input id="ptName" type="text" maxlength="176" autocomplete="off" required><p id="ptSourceInfo" style="font-size:13px;overflow-wrap:anywhere"></p><p id="ptNameError" role="alert"></p><div class="ptActions"><button type="submit" class="ptPrimary">確定</button><button type="button" id="ptNameCancel">取消</button></div></form></dialog>
- <dialog id="ptNasDialog"><h3>選擇 NAS 專案 ZIP</h3><p>讀取共用專案資料夾，各網站只能載入相容格式。</p><input type="text" id="ptSearch" placeholder="搜尋檔名" aria-label="搜尋 NAS 檔名"><label><input type="checkbox" id="ptCompatible" checked>只顯示本站專案</label><div class="ptActions"><button id="ptRefresh">重新整理</button><button data-close="ptNasDialog">關閉</button></div><p id="ptListStatus" role="status"></p><div id="ptFiles"></div></dialog>
+ <dialog id="ptNasDialog"><h3>選擇 NAS 專案 ZIP</h3><p>讀取共用專案資料夾，各網站只能載入相容格式。</p><input type="text" id="ptSearch" placeholder="搜尋檔名" aria-label="搜尋 NAS 檔名"><div class="ptActions"><button id="ptRefresh">重新整理</button><button data-close="ptNasDialog">關閉</button></div><p id="ptListStatus" role="status"></p><div id="ptFiles"></div></dialog>
  <input type="file" id="ptDeviceFile" hidden>
  `;
  document.body.append(root);
@@ -182,8 +182,8 @@ function create(options){
  }
  function renderFiles(){
   const box=$('ptFiles');box.replaceChildren();
-  const term=$('ptSearch').value.trim().toLowerCase(),compatible=$('ptCompatible').checked;
-  const shown=files.filter(f=>(!compatible||f.app===options.app)&&f.name.toLowerCase().includes(term));
+  const term=$('ptSearch').value.trim().toLowerCase();
+  const shown=files.filter(f=>f.app===options.app&&f.name.toLowerCase().includes(term));
   for(const file of shown){
    const button=document.createElement('button');button.type='button';button.dataset.filename=file.name;
    button.disabled=file.app!==options.app;
@@ -206,6 +206,7 @@ function create(options){
   if(outcome===false)$('ptListStatus').textContent=$('ptProgressText').textContent;
  }
  async function importNas(file){
+  if(!file||file.app!==options.app)return Promise.reject(Error('這份 ZIP 不屬於缺失追蹤專案，已停止匯入'));
   return job(async()=>{
    if(options.importCore){
     report(0,'先載入平面圖與點位，照片按需下載…');
@@ -234,7 +235,7 @@ function create(options){
  if(options.importCore){$('ptExportZip').textContent='完整離線下載 ZIP';$('ptExportDialog').querySelector('p').textContent='完整專案會自動補齊全部照片後，再存入 NAS 或下載 ZIP。';$('ptNasDialog').querySelector('p').textContent='先讀取平面圖與點位，照片按需下載。既有 ZIP 由服務自動整理，無需解壓。'}
  $('ptExportZip').onclick=()=>{$('ptExportDialog').close();exportFile('zip')};
  $('ptRefresh').onclick=refreshFiles;
- $('ptSearch').oninput=renderFiles;$('ptCompatible').onchange=renderFiles;
+ $('ptSearch').oninput=renderFiles;
  root.querySelectorAll('[data-close]').forEach(button=>button.onclick=()=>$(button.dataset.close).close());
  return {chooseImport,chooseExport,importFile,exportFile,report,refreshFiles,importNas,checkLoadedSource,getSource:()=>options.getSource?.()||null,isBusy:()=>busy};
 }
