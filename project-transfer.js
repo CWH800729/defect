@@ -207,6 +207,14 @@ function create(options){
  }
  async function importNas(file){
   return job(async()=>{
+   if(options.importCore){
+    report(0,'先載入平面圖與點位，照片按需下載…');
+    const url=API+'?action=core&app='+options.app+'&name='+encodeURIComponent(file.name)+(file.version?'&version='+encodeURIComponent(file.version):'');let response;
+    for(let retry=0;retry<60;retry++){response=await request('GET',url,{onProgress:p=>report(p*.6,'讀取平面圖與點位')});if(response.status!==503||!response.data?.retryable)break;report(1,'NAS 正在自動整理照片索引，無需人工操作…');await new Promise(resolve=>setTimeout(resolve,1500))}
+    if(response.status===200&&response.data?.assetProtocol===1){const data=response.data,source={kind:'nas',app:options.app,name:file.name,version:data.version,size:data.size,modified:data.modified,timestamp:data.timestamp,importedAt:new Date().toISOString()};const result=await options.importCore(data.project,source,(p,msg)=>report(60+p*.39,msg));if(result===false){report(percent,'已取消匯入，目前專案保持不變');return false}await options.setSource?.(source);clearSourceNotice();report(100,'平面圖與點位已載入，照片按需下載；完整離線下載可補齊全部照片');return true}
+    if(!(response.status===400&&response.data?.message==='操作不正確'))throw Error(response.data?.message||'專案資料讀取失敗；請保留目前資料');
+    report(0,'NAS 尚未提供分段讀取，改用完整 ZIP 匯入…');
+   }
    report(0,'正在從 NAS 下載 '+file.name);
    const url=API+'?action=download&app='+options.app+'&name='+encodeURIComponent(file.name);
    const response=await request('GET',url,{type:'arraybuffer',onProgress:p=>report(p*.45,'從 NAS 讀取 '+file.name)});
@@ -215,6 +223,7 @@ function create(options){
    return applyFile(new File([response.data],file.name,{type:'application/zip',lastModified:Number(response.modified)*1000||Date.now()}),response.data,45,source);
   });
  }
+
  function chooseImport(){if(!busy)$('ptImportDialog').showModal()}
  function chooseExport(){if(!busy)$('ptExportDialog').showModal()}
  $('ptImportNas').onclick=()=>{$('ptImportDialog').close();$('ptNasDialog').showModal();refreshFiles()};
@@ -222,6 +231,7 @@ function create(options){
  $('ptDeviceFile').accept=options.accept||'.zip';
  $('ptDeviceFile').onchange=e=>{const file=e.target.files[0];e.target.value='';importFile(file)};
  $('ptExportNas').onclick=()=>{$('ptExportDialog').close();exportFile('nas')};
+ if(options.importCore){$('ptExportZip').textContent='完整離線下載 ZIP';$('ptExportDialog').querySelector('p').textContent='完整專案會自動補齊全部照片後，再存入 NAS 或下載 ZIP。';$('ptNasDialog').querySelector('p').textContent='先讀取平面圖與點位，照片按需下載。既有 ZIP 由服務自動整理，無需解壓。'}
  $('ptExportZip').onclick=()=>{$('ptExportDialog').close();exportFile('zip')};
  $('ptRefresh').onclick=refreshFiles;
  $('ptSearch').oninput=renderFiles;$('ptCompatible').onchange=renderFiles;
