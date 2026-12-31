@@ -154,7 +154,7 @@ function create(options){
       else{blocked.add(name.toLowerCase());name=await askName(delivery,{blocked,warning:'此檔案已被更新、屬於其他專案，或沒有可核對的匯入版本。請另存不同檔名。'});if(!name)return false;continue}
      }
     }
-    if(!blob){report(0,'正在整理完整專案…');const cap=delivery==='nas'?60:99;blob=await options.buildZip((p,message)=>report(p*cap/100,message||'正在產生 ZIP'),context,{delivery,name,expected,overwrite,source:remote});if(!(blob instanceof Blob))throw Error('ZIP 產生失敗')}
+    if(!blob){report(0,'正在整理完整專案…');const cap=delivery==='nas'?60:99;blob=await options.buildZip((p,message)=>report(p*cap/100,message||'正在產生 ZIP'),context,{delivery:delivery==='nas'&&remote&&await supportsPhotoReuse()?'nas':'zip',name,expected,overwrite,source:remote});if(!(blob instanceof Blob))throw Error('ZIP 產生失敗')}
     if(delivery!=='nas'){options.download(blob,name);report(100,'ZIP 已產生並交付瀏覽器下載　'+name);return true}
     if(blob.size>LIMIT)throw Error('ZIP 超過 512 MB，請改用下載 ZIP');
     const saved=await upload(blob,name,expected,overwrite);
@@ -163,6 +163,12 @@ function create(options){
     report(100,'已傳入 NAS　'+name+(saved.version?'':'（未取得版本，下次請重新匯入）'));return true;
    }
   });
+ }
+ async function supportsPhotoReuse(){
+  try{
+   const result=await request('GET',API+'?action=capabilities&app=defect',{timeout:5000});
+   return result.status===200&&result.data?.defectPhotoReuse===1;
+  }catch{return false}
  }
  async function applyFile(file,buffer,base,source=null){
   report(base,'正在檢查及還原專案…');
@@ -212,14 +218,16 @@ function create(options){
     report(0,'先載入平面圖與點位，照片按需下載…');
     const url=API+'?action=core&app='+options.app+'&name='+encodeURIComponent(file.name)+(file.version?'&version='+encodeURIComponent(file.version):'');let response;
     for(let retry=0;retry<60;retry++){response=await request('GET',url,{onProgress:p=>report(p*.6,'讀取平面圖與點位')});if(response.status!==503||!response.data?.retryable)break;report(1,'NAS 正在自動整理照片索引，無需人工操作…');await new Promise(resolve=>setTimeout(resolve,1500))}
-    if(response.status===200&&response.data?.assetProtocol===1){const data=response.data,source={kind:'nas',app:options.app,name:file.name,version:data.version,size:data.size,modified:data.modified,timestamp:data.timestamp,importedAt:new Date().toISOString()};const result=await options.importCore(data.project,source,(p,msg)=>report(60+p*.39,msg));if(result===false){report(percent,'已取消匯入，目前專案保持不變');return false}await options.setSource?.(source);clearSourceNotice();report(100,'平面圖與點位已載入，照片按需下載；完整離線下載可補齊全部照片');return true}
-    if(!(response.status===400&&response.data?.message==='操作不正確'))throw Error(response.data?.message||'專案資料讀取失敗；請保留目前資料');
+    if(response.status===200&&response.data?.assetProtocol===1){const data=response.data;if(data.name!==file.name||(file.version&&data.version!==file.version))throw Error('專案或版本不符，請重新整理清單');const source={kind:'nas',app:options.app,name:file.name,version:data.version,size:data.size,modified:data.modified,timestamp:data.timestamp,importedAt:new Date().toISOString()};const result=await options.importCore(data.project,source,(p,msg)=>report(60+p*.39,msg));if(result===false){report(percent,'已取消匯入，目前專案保持不變');return false}await options.setSource?.(source);clearSourceNotice();report(100,'平面圖與點位已載入，照片按需下載；完整離線下載可補齊全部照片');return true}
+    const unsupported=options.app==='defect'&&/僅供電[銲焊]專案/.test(String(response.data?.message||''));
+    if(!unsupported&&!(response.status===400&&response.data?.message==='操作不正確'))throw Error(response.data?.message||'專案資料讀取失敗；請保留目前資料');
     report(0,'NAS 尚未提供分段讀取，改用完整 ZIP 匯入…');
    }
    report(0,'正在從 NAS 下載 '+file.name);
    const url=API+'?action=download&app='+options.app+'&name='+encodeURIComponent(file.name);
    const response=await request('GET',url,{type:'arraybuffer',onProgress:p=>report(p*.45,'從 NAS 讀取 '+file.name)});
    if(response.status!==200)throw Error(response.data?.message||'NAS 專案讀取失敗');
+   if(file.version&&file.version!==response.version)throw Error('專案版本已變更或無法核對，請重新整理清單');
    const source={kind:'nas',app:options.app,name:file.name,version:response.version||'',size:response.data.byteLength,modified:Number(response.modified),timestamp:response.timestamp||'',importedAt:new Date().toISOString()};
    return applyFile(new File([response.data],file.name,{type:'application/zip',lastModified:Number(response.modified)*1000||Date.now()}),response.data,45,source);
   });
